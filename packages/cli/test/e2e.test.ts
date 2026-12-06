@@ -740,4 +740,183 @@ describe("nominalx CLI end-to-end against real demo-target HTTP server", () => {
       await new Promise<void>((resolve) => customServer.close(() => resolve()));
     }
   });
+
+  it("supports check --config, preserves failures under --flight-check --as-of, fails closed on dumb 200 webhooks, and supports env headers + fault isolation", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "nominalx-e2e-hardening-"));
+    tempDirs.push(tmpDir);
+
+    // 1. Verify nominalx check --config AND --flight-check + --as-of failure preservation
+    const meridianServer = await createDemoTargetServer("meridian", { port: 0 });
+    handles.push(meridianServer);
+
+    const meridianYaml = (
+      await readFile(path.join(EXAMPLES_DIR, "meridian-fintech/nominalx.yaml"), "utf8")
+    ).replace("http://127.0.0.1:4040", meridianServer.baseUrl);
+    const meridianPath = path.join(tmpDir, "meridian.yaml");
+    await writeFile(meridianPath, meridianYaml, "utf8");
+
+    const fcPath = path.join(tmpDir, "failing-flight-check.json");
+    const checkWithFlag = await runCli([
+      "check",
+      "--config",
+      meridianPath,
+      "--as-of",
+      "2026-11-20",
+      "--out",
+      fcPath,
+    ]);
+    expect(checkWithFlag.exitCode).toBe(1);
+
+    // Generate exec report with --flight-check + --as-of: RESIDENCY Hard Stop MUST stay NO_GO!
+    const reportRes = await runCli([
+      "report",
+      "--config",
+      meridianPath,
+      "--type",
+      "exec",
+      "--format",
+      "json",
+      "--flight-check",
+      fcPath,
+      "--as-of",
+      "2026-12-20",
+    ]);
+    expect(reportRes.exitCode).toBe(0);
+    const reportJson = JSON.parse(reportRes.stdout);
+    expect(reportJson.masterVerdict).toBe("NO_GO");
+    expect(reportJson.hardStopCompliance.residency).toBe("NO_GO");
+
+    // 2. Dumb 200 OK webhook server that returns {"ok": true} with no verification telemetry
+    let sawAuthHeader = false;
+    const dumbServer = http.createServer((req, res) => {
+      if (req.headers.authorization === "Bearer test-stage-token") {
+        sawAuthHeader = true;
+      }
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/webhooks/events") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (url.pathname === "/sso/metadata") {
+        // Test OIDC discovery fallback + auth header forwarding
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            issuer: "https://idp.example.com",
+            jwks_uri: "https://idp.example.com/.well-known/jwks.json",
+            mfa_enforced: true,
+            cert_ttl_days: 120,
+            reject_unsigned_assertions: true,
+          }),
+        );
+        return;
+      }
+      // Deliberately destroy socket on /health/region to test per-station fault isolation
+      if (url.pathname === "/health/region") {
+        req.socket.destroy();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    await new Promise<void>((resolve) => dumbServer.listen(0, "127.0.0.1", resolve));
+    const addr = dumbServer.address() as AddressInfo;
+    const dumbBaseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const dumbYaml = `schema_version: "1.0"
+account:
+  id: "dumb-target"
+  name: "Dumb Target"
+  fde_owner: "alex.rivera@vendor.io"
+  cse_owner: "priya.nair@vendor.io"
+  customer_eng_lead: "lead@dumb.example"
+  target_go_live: "2026-12-20"
+  stack:
+    cloud: "aws"
+    idp: "entra-oidc"
+    alerting: "pagerduty"
+    webhook_runtime: "node-express"
+sold_contract:
+  auth:
+    protocol: "oidc"
+    mfa_required: true
+    min_cert_ttl_days: 30
+    reject_unsigned_assertions: true
+  residency:
+    allowed_regions: ["eu-central-1"]
+    strict_egress: true
+  webhooks:
+    signing: "hmac-sha256"
+    dual_secret_rotation: true
+    max_clock_skew_seconds: 300
+  quota:
+    guaranteed_rps: 1000
+    require_retry_after_header: true
+  alerting:
+    p1_channel: "#ops"
+    max_ack_ms: 2000
+  rollback:
+    max_rto_minutes: 5
+    dry_run_required: true
+environment:
+  base_url: "${dumbBaseUrl}"
+  headers:
+    Authorization: "env:NOMINALX_TEST_AUTH_TOKEN"
+  endpoints:
+    auth_metadata: "/sso/metadata"
+    residency_probe: "/health/region"
+    webhook_ingress: "/webhooks/events"
+    quota_status: "/internal/quota"
+    alert_sink: "/alerts/test"
+    rollback_check: "/internal/rollback/dry-run"
+  secrets:
+    webhook_secret_current: "env:NOMINALX_WEBHOOK_SECRET"
+    webhook_secret_next: "env:NOMINALX_WEBHOOK_SECRET_NEXT"
+waivers: []
+`;
+      const dumbCfgPath = path.join(tmpDir, "dumb.yaml");
+      await writeFile(dumbCfgPath, dumbYaml, "utf8");
+
+      process.env.NOMINALX_TEST_AUTH_TOKEN = "Bearer test-stage-token";
+
+      // Gate 1 check MUST NOT crash when /health/region drops the TCP connection;
+      // AUTH_SSO should pass via OIDC discovery + auth header while RESIDENCY is NO_GO with NETWORK_ERROR
+      const dumbCheck = await runCli([
+        "check",
+        dumbCfgPath,
+        "--json",
+        "--timeout-ms",
+        "1500",
+      ]);
+      expect(dumbCheck.exitCode).toBe(1);
+      expect(sawAuthHeader).toBe(true);
+      const dumbFc = JSON.parse(dumbCheck.stdout);
+      expect(dumbFc.stations.find((s: { stationCode: string }) => s.stationCode === "AUTH_SSO").status).toBe("NOMINAL");
+      const resStation = dumbFc.stations.find((s: { stationCode: string }) => s.stationCode === "RESIDENCY");
+      expect(resStation.status).toBe("NO_GO");
+      expect(resStation.evidence.highlightLines[0]).toContain("NETWORK_ERROR");
+
+      // Gate 2 fire against dumb 200 OK server MUST FAIL CLOSED on duplicate_webhook, out_of_order, upstream_timeout_30s
+      const dumbFire = await runCli([
+        "fire",
+        "--url",
+        `${dumbBaseUrl}/webhooks/events`,
+        "--config",
+        dumbCfgPath,
+        "--json",
+      ]);
+      expect(dumbFire.exitCode).toBe(1);
+      const dumbSf = JSON.parse(dumbFire.stdout);
+      expect(dumbSf.passed).toBe(false);
+      expect(dumbSf.vectors.find((v: { vectorId: string }) => v.vectorId === "duplicate_webhook").passed).toBe(false);
+      expect(dumbSf.vectors.find((v: { vectorId: string }) => v.vectorId === "out_of_order").passed).toBe(false);
+      expect(dumbSf.vectors.find((v: { vectorId: string }) => v.vectorId === "upstream_timeout_30s").passed).toBe(false);
+    } finally {
+      delete process.env.NOMINALX_TEST_AUTH_TOKEN;
+      await new Promise<void>((resolve) => dumbServer.close(() => resolve()));
+    }
+  });
 });

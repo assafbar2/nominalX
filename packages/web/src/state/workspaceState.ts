@@ -466,12 +466,15 @@ export function importCustomerRecordFromYaml(
   return { ok: true, record };
 }
 
-export function exportCustomerToYaml(record: CustomerWorkspaceRecord): string {
+export function exportCustomerToYaml(
+  record: CustomerWorkspaceRecord,
+  referenceDate: string = todayIsoUtc(),
+): string {
   const evaluated = evaluateManualCustomerGates({
     config: record.config,
     blueprint: record.blueprint,
     manualState: record.manualState,
-    referenceDate: todayIsoUtc(),
+    referenceDate,
   });
   const configWithActiveWaivers: NominalXConfig = {
     ...record.config,
@@ -614,11 +617,13 @@ export function parseWorkspaceBackupJson(
  * AccountMissionState pair consumed by the cockpit views, reusing every
  * deterministic readiness, journey, and deliverable component seamlessly.
  */
-export function buildCustomerCockpitModel(record: CustomerWorkspaceRecord): {
+export function buildCustomerCockpitModel(
+  record: CustomerWorkspaceRecord,
+  referenceDate: string = todayIsoUtc(),
+): {
   virtualPreset: AccountPreset;
   mission: AccountMissionState;
 } {
-  const referenceDate = todayIsoUtc();
   const evaluated = evaluateManualCustomerGates({
     config: record.config,
     blueprint: record.blueprint,

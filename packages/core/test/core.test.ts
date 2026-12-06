@@ -14,6 +14,7 @@ import {
   computeVerificationDigest,
   createCrewDrillState,
   evaluateFlightCheck,
+  reEvaluateFlightCheckWaivers,
   evaluateWaivers,
   GATE1_SUB_STAGES,
   GATE2_SUB_STAGES,
@@ -498,5 +499,26 @@ describe("@nominalx/core — Signed Dossier, Day-1 Runbook & Reporting Engine", 
         }
       }
     }
+  });
+
+  it("reEvaluateFlightCheckWaivers preserves recorded Hard Stop failures while re-checking waiver expiry", () => {
+    const preset = ACCOUNT_PRESETS["meridian-fintech"];
+    // Initial Meridian telemetry has failing RESIDENCY (Hard Stop), failing WEBHOOKS, and waived ROLLBACK
+    const initial = evaluateFlightCheck(preset.config, preset.initialObserved, {
+      referenceDate: "2026-11-20",
+    });
+    expect(initial.verdict).toBe("NO_GO");
+    expect(initial.stations.find((s) => s.stationCode === "RESIDENCY")?.status).toBe("NO_GO");
+    expect(initial.stations.find((s) => s.stationCode === "ROLLBACK")?.status).toBe("HOLD_WAIVED");
+
+    // Re-evaluating against 2026-12-20 MUST preserve RESIDENCY NO_GO AND expire ROLLBACK waiver
+    const aged = reEvaluateFlightCheckWaivers(initial, preset.config, "2026-12-20");
+    expect(aged.verdict).toBe("NO_GO");
+    expect(aged.referenceDate).toBe("2026-12-20");
+    expect(aged.stations.find((s) => s.stationCode === "RESIDENCY")?.status).toBe("NO_GO");
+    expect(aged.stations.find((s) => s.stationCode === "RESIDENCY")?.telemetryPassed).toBe(false);
+    expect(aged.stations.find((s) => s.stationCode === "ROLLBACK")?.status).toBe("NO_GO");
+    expect(aged.waiverAudit.activeWaivers).toHaveLength(0);
+    expect(aged.waiverAudit.rejectedWaivers[0]?.violationCode).toBe("WAIVER_EXPIRED");
   });
 });

@@ -95,7 +95,11 @@ interface EvidenceRow {
 }
 
 export function computeDeliverableLiveStatus(mission: AccountMissionState): {
-  label: "Blocked by Hard Stop · Draft" | "Waivers Open · Draft" | "Ready to Send";
+  label:
+    | "Blocked by Hard Stop · Draft"
+    | "Waivers Open · Draft"
+    | "Checks Pending · Draft"
+    | "Ready to Send";
   pillClass: string;
 } {
   if (mission.flightCheck.counts.hardStopFailures > 0) {
@@ -116,8 +120,14 @@ export function computeDeliverableLiveStatus(mission: AccountMissionState): {
       pillClass: "status-nominal",
     };
   }
+  if (hasWaivers && mission.flightCheck.passed) {
+    return {
+      label: "Waivers Open · Draft",
+      pillClass: "status-waived",
+    };
+  }
   return {
-    label: "Waivers Open · Draft",
+    label: "Checks Pending · Draft",
     pillClass: "status-waived",
   };
 }
@@ -774,7 +784,7 @@ export function ReportsDossierHub({
               </span>
               <div className="wire-terminal" style={{ marginTop: 10 }}>
                 <div style={{ color: "#7dd3fc", marginBottom: 6 }}>
-                  $ nominalx check --config {effectiveConfig.account.id}.nominalx.yaml
+                  $ nominalx check {effectiveConfig.account.id}.nominalx.yaml
                 </div>
                 {opsReport.nextCommands.map((cmd) => (
                   <div key={cmd} style={{ color: "#7dd3fc", marginBottom: 6 }}>

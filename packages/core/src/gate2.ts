@@ -224,7 +224,7 @@ export function scoreStaticFire(input: ScoreStaticFireInput): StaticFireResult {
       ? roundToOneDecimal((packetsCorrupted / packetsSent) * 100)
       : failedVectors === 0
         ? 0
-        : 100;
+        : roundToOneDecimal((failedVectors / Math.max(1, totalVectors)) * 100);
 
   const allVectorsPassed = totalVectors > 0 && failedVectors === 0;
   const grade = calculateResilienceGrade(corruptionPct, allVectorsPassed);

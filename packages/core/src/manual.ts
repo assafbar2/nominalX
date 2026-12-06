@@ -640,9 +640,9 @@ export function evaluateManualCustomerGates(input: {
     const noteText = entry.evidenceNote.trim();
     const passed = entry.status === "PASS";
     const failed = entry.status === "FAIL";
-    const packetsSent = passed ? 100 : failed ? 100 : 100;
-    const packetsCorrupted = passed ? 0 : failed ? 30 : 15;
-    const packetsDropped = failed ? 10 : 0;
+    const packetsSent = 0;
+    const packetsCorrupted = 0;
+    const packetsDropped = 0;
 
     return {
       vectorId: item.id,

@@ -52,7 +52,7 @@ export function FirstRunLaunchpad({
             <span className="mono" style={{ color: "var(--active-text)", fontWeight: 800 }}>
               NO MORE SPREADSHEET SIGN-OFFS:
             </span>{" "}
-            <span>Sales says the account is green. Nothing is nominal until telemetry proves it.</span>
+            <span>Sales says the customer is ready to launch. Staging usually tells a different story.</span>
           </div>
         </div>
 

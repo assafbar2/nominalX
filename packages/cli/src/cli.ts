@@ -4,7 +4,7 @@ import { Command } from "commander";
 import {
   buildDossier,
   buildReport,
-  evaluateFlightCheck,
+  reEvaluateFlightCheckWaivers,
   renderDossier,
   renderReport,
   resolveAccountPresetId,
@@ -56,58 +56,8 @@ async function resolveArtifactsForReporting(
       gate1 = await runLiveFlightCheck(config, { referenceDate: opts.asOf });
     }
   } else if (opts.asOf) {
-    // Re-evaluate waiver aging against explicit asOf date when requested
-    gate1 = evaluateFlightCheck(
-      config,
-      {
-        auth: {
-          observedProtocol: config.sold_contract.auth.protocol,
-          mfaEnforced: config.sold_contract.auth.mfa_required,
-          certTtlDays: 180,
-          rejectsUnsignedAssertions: true,
-          evidence: gate1.stations[0]!.evidence,
-        },
-        residency: {
-          observedRegion: config.sold_contract.residency.allowed_regions[0]!,
-          storageRegions: config.sold_contract.residency.allowed_regions,
-          egressRegions: config.sold_contract.residency.allowed_regions,
-          dnsTarget: "verified",
-          evidence: gate1.stations[1]!.evidence,
-        },
-        webhooks: {
-          rejectsUnsigned: gate1.stations[2]!.telemetryPassed,
-          rejectsTampered: gate1.stations[2]!.telemetryPassed,
-          acceptsValidHmac: gate1.stations[2]!.telemetryPassed,
-          dualSecretRotationReady: gate1.stations[2]!.telemetryPassed,
-          activeKeyIds: ["v1", "v2"],
-          evidence: gate1.stations[2]!.evidence,
-        },
-        quota: {
-          provisionedRps: config.sold_contract.quota.guaranteed_rps,
-          returnsRetryAfterHeader: true,
-          sampleRetryAfterSeconds: 2,
-          burstDropRatePct: 0,
-          evidence: gate1.stations[3]!.evidence,
-        },
-        alerting: {
-          channelActive: gate1.stations[4]!.telemetryPassed,
-          channelName: config.sold_contract.alerting.p1_channel,
-          ackLatencyMs: 250,
-          providerStatus: "200 OK",
-          evidence: gate1.stations[4]!.evidence,
-        },
-        rollback: {
-          dryRunPassed: gate1.stations[5]!.telemetryPassed,
-          observedRtoMinutes: gate1.stations[5]!.telemetryPassed
-            ? config.sold_contract.rollback.max_rto_minutes
-            : config.sold_contract.rollback.max_rto_minutes + 5,
-          artifactVersion: "v1.0.0",
-          dataLossDetected: false,
-          evidence: gate1.stations[5]!.evidence,
-        },
-      },
-      { referenceDate: opts.asOf },
-    );
+    // Re-evaluate waiver aging & Go/No-Go verdicts without altering recorded station telemetry
+    gate1 = reEvaluateFlightCheckWaivers(gate1, config, opts.asOf);
   }
 
   let gate2 = await readOptionalJson<StaticFireResult>(opts.staticFire);
@@ -163,23 +113,31 @@ export function createCliProgram(): Command {
     )
     .version("0.1.0");
 
-  // 1. nominalx check <config.yaml>
+  // 1. nominalx check [config.yaml] / nominalx check --config <config.yaml>
   program
     .command("check")
     .description(
-      "Gate 1: Flight Check · Setup Check — diff Sold contract vs. Observed staging telemetry across 6 stations",
+      "Gate 1: Flight Check · Setup Check — diff Sold contract vs. Observed staging telemetry across active stations",
     )
-    .argument("<config>", "Path to nominalx.yaml contract config")
+    .argument("[config]", "Path to nominalx.yaml contract config")
+    .option("-c, --config <file>", "Path to nominalx.yaml contract config")
     .option("--json", "Emit machine-readable JSON to stdout", false)
     .option("--out <file>", "Write flight-check JSON artifact to path")
     .option("--as-of <YYYY-MM-DD>", "Reference UTC date for waiver aging checks")
     .option("--timeout-ms <ms>", "Per-probe HTTP timeout in ms", "5000")
-    .action(async (configPath: string, opts: {
+    .action(async (configArg: string | undefined, opts: {
+      config?: string;
       json?: boolean;
       out?: string;
       asOf?: string;
       timeoutMs?: string;
     }) => {
+      const configPath = opts.config ?? configArg;
+      if (!configPath) {
+        throw new Error(
+          "Missing contract config path. Run `nominalx check <nominalx.yaml>` or `nominalx check --config <nominalx.yaml>`.",
+        );
+      }
       const config = await loadConfigFile(configPath);
       const result = await runLiveFlightCheck(config, {
         referenceDate: opts.asOf,

@@ -391,7 +391,7 @@ export function ExportImportModal({
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <code className="mono" style={{ fontSize: "0.74rem", color: "var(--active-text)" }}>
-                  $ nominalx check --config {currentExportSlug}.nominalx.yaml
+                  $ nominalx check {currentExportSlug}.nominalx.yaml
                 </code>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button

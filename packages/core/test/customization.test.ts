@@ -384,4 +384,41 @@ describe("@nominalx/core — customizable stations, vectors, alarms & YAML round
     expect(r3.ok).toBe(false);
     expect(CUSTOM_ALARM_TEMPLATES).toHaveLength(1);
   });
+
+  it("supports disabled_stations for operational checks & environment.headers while blocking Hard Stop bypass", () => {
+    const validYaml = serializeNominalXConfigYaml({
+      ...ACCOUNT_PRESETS["meridian-fintech"].config,
+      environment: {
+        ...ACCOUNT_PRESETS["meridian-fintech"].config.environment,
+        headers: {
+          Authorization: "env:STAGING_BEARER_TOKEN",
+        },
+      },
+      disabled_stations: ["WEBHOOKS"],
+    });
+    const parsed = parseNominalXConfigYaml(validYaml);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.config.disabled_stations).toEqual(["WEBHOOKS"]);
+      expect(parsed.config.environment.headers?.Authorization).toBe(
+        "env:STAGING_BEARER_TOKEN",
+      );
+      const fc = evaluateFlightCheck(
+        parsed.config,
+        ACCOUNT_PRESETS["meridian-fintech"].patchedObserved,
+        { referenceDate: "2026-11-20" },
+      );
+      expect(fc.stations.some((s) => s.stationCode === "WEBHOOKS")).toBe(false);
+      expect(fc.stations).toHaveLength(5);
+      expect(fc.stations[0]?.subStage).toBe("1 of 5");
+    }
+
+    // Attempting to disable a Hard Stop station (AUTH_SSO or RESIDENCY) is rejected
+    const illegalHardStopDisable = serializeNominalXConfigYaml({
+      ...ACCOUNT_PRESETS["meridian-fintech"].config,
+      disabled_stations: ["AUTH_SSO"],
+    });
+    const rejected = parseNominalXConfigYaml(illegalHardStopDisable);
+    expect(rejected.ok).toBe(false);
+  });
 });

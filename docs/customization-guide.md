@@ -1,15 +1,45 @@
-# Customizing NominalX Gates (`nominalx.yaml` & Live Cockpit)
+# Customizing NominalX (`nominalx.yaml`)
 
-Every technical product has its own non-negotiable security boundaries, protocol edge cases, and Day-30 failure modes. NominalX lets customer-facing engineers (Solutions Engineers, Forward-Deployed Engineers, Customer Success Engineers, Support Engineers) and customer engineers extend all three gates without forking the engine.
+You don't need to edit TypeScript to tailor NominalX to your product or customer stack. You can declare custom Gate 1 stations (including non-waivable Hard Stops), disable optional built-in checks, configure staging auth headers, add Gate 2 fault-injection probes, and write custom Gate 3 Day-30 drills right inside **`nominalx.yaml`**.
 
-All customizations are 100% optional and backward-compatible with existing `schema_version: "1.0"` contracts.
+Every extension runs the same way in **`@nominalx/core`**, the **`nominalx` CLI**, and the **browser workspace**.
 
-## 1. Gate 1: Custom Flight Check · Setup Check Stations (`custom_stations`)
+---
 
-Declare product-specific HTTP telemetry checks alongside the 6 built-in stations (`AUTH / SSO`, `RESIDENCY`, `WEBHOOKS`, `QUOTA / RATE`, `ALERTING`, `ROLLBACK`).
+## 1. Gate 1: Custom Stations, Auth Headers & Disabled Optional Checks
 
-- Set `hard_stop: true` to enforce a custom station with the exact same **non-waivable Hard Stop** guardrail as `AUTH / SSO` and `RESIDENCY`. Any waiver targeting a `hard_stop: true` station is rejected by both `parseNominalXConfigYaml()` and `nominalx check` (`HARD_STOP_WAIVER_FORBIDDEN`, exit code `1`).
-- Set `hard_stop: false` (default) for operational stations eligible for bounded Operational Waivers (max 2 active per account, named owner, `<= 30` days, concrete rollback plan).
+### Staging Auth Headers (`environment.headers`)
+
+Most real enterprise staging environments require auth headers. Declare them under `environment.headers` using `env:VAR_NAME` so secrets never end up in git:
+
+```yaml
+environment:
+  base_url: "https://staging.customer.example"
+  headers:
+    Authorization: "env:STAGING_BEARER_TOKEN"
+    X-Tenant-Id: "meridian-eu"
+```
+
+The CLI expands `env:*` references at runtime and sends those headers on every Gate 1 and Gate 2 probe.
+
+### Disabling Optional Built-In Stations (`disabled_stations`)
+
+If a customer does not use one of the four operational built-in stations (for example, a batch/SFTP integration with no webhooks), you can disable it explicitly:
+
+```yaml
+disabled_stations:
+  - "WEBHOOKS"
+```
+
+- Allowed values: `WEBHOOKS`, `QUOTA_RATE`, `ALERTING`, `ROLLBACK`.
+- Built-in Hard Stops (`AUTH_SSO` and `RESIDENCY`) **cannot** be disabled through `disabled_stations`. Schema validation rejects any attempt to bypass them.
+
+### Custom Stations (`custom_stations`)
+
+Add product-specific or compliance-specific HTTP checks alongside the built-in stations:
+
+- Set `hard_stop: true` to make a custom station a **non-waivable Hard Stop**, enforced identically to `AUTH / SSO` and `RESIDENCY`. Any waiver targeting a `hard_stop: true` station is rejected by both `parseNominalXConfigYaml()` and `nominalx check` (`HARD_STOP_WAIVER_FORBIDDEN`, exit code `1`).
+- Set `hard_stop: false` (default) for operational checks that can carry a bounded Operational Waiver (max 2 active per account, named owner, `<= 30` days, concrete rollback plan).
 
 ```yaml
 custom_stations:
@@ -32,11 +62,15 @@ custom_stations:
     fix_summary: "Bind HSM-FIPS-140-3 vault cluster and enforce PAN tokenization isolation on staging ingress"
 ```
 
-When `nominalx check` executes, it probes every custom station live over HTTP, verifies `expected_status`, `required_header`, and/or `required_json_field`, captures raw header/body failure evidence, and dynamically numbers all stations `1 of N` through `N of N`.
+When `nominalx check` runs, it probes all active stations in parallel over HTTP, isolates per-station network or timeout failures (so one dead endpoint marks only that station `NO-GO` instead of aborting the whole run), checks `expected_status`, `required_header`, and `required_json_field`, and numbers active stations `1 of N` through `N of N`.
 
-## 2. Gate 2: Static Fire · Fault Injection Overrides & Custom Vectors (`chaos_overrides`, `custom_vectors`)
+---
 
-Disable built-in chaos vectors that do not apply to a product and add custom adversarial HTTP probes. Enabled built-ins plus custom vectors are numbered `1 of N` through `N of N` and rolled deterministically into overall corruption `%` and Resilience Grade (`A`–`F`).
+## 2. Gate 2: Fault-Injection Overrides & Custom Scenarios (`chaos_overrides`, `custom_vectors`)
+
+Turn off built-in Gate 2 scenarios that do not apply to your product (at least 1 vector must stay active) and add custom HTTP fault probes. Enabled built-ins plus custom scenarios are numbered `1 of N` through `N of N` and rolled into overall corruption `%` and Resilience Grade (`A`–`F`).
+
+Note on fail-closed verification: `duplicate_webhook`, `out_of_order`, and `upstream_timeout_30s` fail closed if a staging target returns `200 OK` without exposing verification telemetry (`body.mutations` / `x-nominalx-mutations` or HTTP `409` on duplicates; `body.entity_state` / `x-nominalx-entity-state` or HTTP `409` on stale events; HTTP `202` or `dlq_routed` / `aborted_at_deadline` on simulated stalls). That prevents a dumb `200 OK` handler from earning a false Grade `A`.
 
 ```yaml
 chaos_overrides:
@@ -45,7 +79,7 @@ chaos_overrides:
 custom_vectors:
   - id: "malformed_idempotency_key"
     label: "Malformed Idempotency Key"
-    description: "Reject malformed or overly long Idempotency-Key payloads deterministically with HTTP 400."
+    description: "Reject malformed or overly long Idempotency-Key payloads with HTTP 400 instead of 500 or double-charging."
     owner: "alex.rivera@vendor.io"
     endpoint_override: "/webhooks/events"
     method: "POST"
@@ -58,15 +92,17 @@ custom_vectors:
     weight: 100
     patch_id: "idempotency-key-validator"
     patch_label: "Validate Strict UUIDv4 / ASCII Idempotency-Key Format"
-    patch_summary: "Validate idempotency_key against ^[A-Za-z0-9_-]{8,64}$ before ledger write and return HTTP 400."
+    patch_summary: "Validate idempotency_key against ^[A-Za-z0-9_-]{8,64}$ before ledger write and return HTTP 400 on malformed keys."
     patch_diff:
       - "- const key = req.body.idempotency_key;"
       - "+ const key = assertValidIdempotencyKey(req.body.idempotency_key); // returns 400 on malformed"
 ```
 
-## 3. Gate 3: Custom Crew Drill · Live Incident Drill Alarms (`disabled_alarms`, `custom_alarms`)
+---
 
-Disable built-in alarms or declare product-specific timed P1 drills. Custom alarms are immediately playable in the browser cockpit's Crew Drill console and flow into the Signed `NOMINAL` Dossier and Day-1 Runbook.
+## 3. Gate 3: Custom Day-30 Incident Drills (`disabled_alarms`, `custom_alarms`)
+
+Turn off built-in alarms (at least 1 must remain active) or author custom timed P1 drills. Custom alarms work immediately in the browser workspace's Crew Drill console and show up in the Handover Dossier and Customer On-Call Runbook.
 
 ```yaml
 disabled_alarms: []
@@ -77,7 +113,7 @@ custom_alarms:
     owner: "priya.nair@vendor.io"
     timer_seconds: 90
     metric_label: "DLQ Backlog Depth"
-    trigger_symptom: "ALERT P1: Payment webhook DLQ depth spiked to 480 messages (> 25 SLA floor)."
+    trigger_symptom: "ALERT P1: Payment webhook DLQ depth spiked to 480 messages (> 25 SLA floor) after downstream timeout wave."
     log_lines:
       - "DLQ_CONSUMER_PAUSED queue=payments-webhooks-dlq depth=480 oldest_age_sec=412"
       - "ROOT_CAUSE: poisoned batch partition #3 blocking consumer worker pool"
@@ -86,15 +122,17 @@ custom_alarms:
     verification_proof: "200 OK · DLQ backlog drained from 480 -> 4 msgs (< 25 SLA) · 3/3 consecutive green ticks verified"
 ```
 
-## 4. Full Sample Fixture & Live Browser Customizer
+---
+
+## 4. Working Sample Fixture & In-Browser Editor
 
 - **Working CLI Fixture:** [`examples/custom-payments-api/nominalx.yaml`](../examples/custom-payments-api/nominalx.yaml)
-- **Live Browser Cockpit:** Click **Customize** in the top mission bar to add/remove Gate 1 stations, toggle or add Gate 2 chaos vectors, toggle or add Gate 3 Day-30 alarms, or edit the live 2-way synced `nominalx.yaml` directly (including **Load Custom Payments Example** and **Download nominalx.yaml**).
+- **Browser Workspace:** Click **Customize** in the top bar to add or remove Gate 1 stations, toggle or add Gate 2 failure scenarios, toggle or add Gate 3 alarms, or edit the live 2-way synced `nominalx.yaml` directly (including **Load Custom Payments Example** and **Download nominalx.yaml**).
 - **CLI Commands:**
 
 ```bash
-nominalx check examples/custom-payments-api/nominalx.yaml
+nominalx check examples/custom-payments-api/nominalx.yaml --as-of 2026-11-20
 nominalx fire --url http://127.0.0.1:4040/webhooks/events --config examples/custom-payments-api/nominalx.yaml
-nominalx report --config examples/custom-payments-api/nominalx.yaml --type exec --format md
-nominalx dossier --config examples/custom-payments-api/nominalx.yaml --format md
+nominalx report --config examples/custom-payments-api/nominalx.yaml --type exec --format md --as-of 2026-11-20
+nominalx dossier --config examples/custom-payments-api/nominalx.yaml --format md --as-of 2026-11-20
 ```

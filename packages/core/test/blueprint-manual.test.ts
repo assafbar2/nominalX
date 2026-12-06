@@ -207,6 +207,10 @@ describe("@nominalx/core — interactive manual gate checking & Hard Stop enforc
     expect(
       evaluated.flightCheck.stations.find((s) => s.stationCode === "WEBHOOKS")?.status,
     ).toBe("NO_GO");
+    // Manual PENDING Gate 2 checks must not fabricate packet counts
+    expect(evaluated.staticFire.totals.packetsSent).toBe(0);
+    expect(evaluated.staticFire.totals.packetsCorrupted).toBe(0);
+    expect(evaluated.staticFire.passed).toBe(false);
 
     // 4. Operational waiver exceeding 30 days is rejected
     const tooLong = validateManualWaiver({

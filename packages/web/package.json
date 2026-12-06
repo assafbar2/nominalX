@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Zero-backend aerospace Flight Director cockpit for NominalX (Option C: Dark default + Light toggle)",
+  "description": "Static browser launch-readiness workspace for NominalX (Dark default + Light toggle)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

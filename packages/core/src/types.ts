@@ -265,6 +265,7 @@ export interface EnvironmentConfig {
     webhook_secret_current: string;
     webhook_secret_next: string;
   };
+  headers?: Record<string, string>;
 }
 
 export interface WaiverInput {
@@ -342,6 +343,7 @@ export interface NominalXConfig {
   sold_contract: SoldContractConfig;
   environment: EnvironmentConfig;
   waivers?: WaiverInput[];
+  disabled_stations?: string[];
   custom_stations?: CustomStationConfig[];
   chaos_overrides?: ChaosOverridesConfig;
   custom_vectors?: CustomChaosVectorConfig[];

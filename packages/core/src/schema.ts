@@ -15,6 +15,13 @@ const BUILTIN_STATION_CODES = new Set([
   "ROLLBACK",
 ]);
 
+const BUILTIN_OPERATIONAL_STATION_CODES = new Set([
+  "WEBHOOKS",
+  "QUOTA_RATE",
+  "ALERTING",
+  "ROLLBACK",
+]);
+
 const BUILTIN_HARD_STOP_ALIASES = new Set([
   "AUTH_SSO",
   "AUTH / SSO",
@@ -121,6 +128,7 @@ const EnvironmentSchema = z.object({
     webhook_secret_current: z.string().min(1),
     webhook_secret_next: z.string().min(1),
   }),
+  headers: z.record(z.string().min(1)).optional(),
 });
 
 const WaiverInputSchema = z.object({
@@ -238,6 +246,7 @@ export const NominalXConfigSchema = z.object({
   sold_contract: SoldContractSchema,
   environment: EnvironmentSchema,
   waivers: z.array(WaiverInputSchema).optional().default([]),
+  disabled_stations: z.array(z.string().min(1)).optional(),
   custom_stations: z.array(CustomStationSchema).optional(),
   chaos_overrides: ChaosOverridesSchema.optional(),
   custom_vectors: z.array(CustomChaosVectorSchema).optional(),
@@ -280,6 +289,23 @@ export function validateNominalXConfig(
 
   const config: NominalXConfig = parsed.data;
   const errors: ConfigValidationError[] = [];
+
+  // 0. Validate disabled_stations (only built-in operational stations may be disabled; Hard Stops cannot be bypassed)
+  const disabledStations = config.disabled_stations ?? [];
+  for (let i = 0; i < disabledStations.length; i += 1) {
+    const rawCode = disabledStations[i]!.trim().toUpperCase().replace(/\s+/g, " ");
+    if (BUILTIN_HARD_STOP_ALIASES.has(rawCode)) {
+      errors.push({
+        path: `disabled_stations.${i}`,
+        message: `HARD STOP · NON-DISABLING: Built-in Hard Stop station "${disabledStations[i]}" cannot be disabled via disabled_stations.`,
+      });
+    } else if (!BUILTIN_OPERATIONAL_STATION_CODES.has(rawCode)) {
+      errors.push({
+        path: `disabled_stations.${i}`,
+        message: `Unknown built-in operational Gate 1 station "${disabledStations[i]}". Allowed: WEBHOOKS, QUOTA_RATE, ALERTING, ROLLBACK.`,
+      });
+    }
+  }
 
   // 1. Validate custom_stations uniqueness and built-in collisions
   const customStationCodes = new Set<string>();
@@ -478,6 +504,9 @@ export function serializeNominalXConfigYaml(config: NominalXConfig): string {
     waivers: config.waivers ?? [],
   };
 
+  if (config.disabled_stations && config.disabled_stations.length > 0) {
+    clean.disabled_stations = config.disabled_stations;
+  }
   if (config.custom_stations && config.custom_stations.length > 0) {
     clean.custom_stations = config.custom_stations;
   }

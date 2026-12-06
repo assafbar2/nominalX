@@ -214,9 +214,10 @@ export function Gate1FlightCheck({
       `Bounded staging remediation scheduled for ${station.stationLabel}; verified manual safeguard active.`,
     );
     const refMs = Date.parse(`${preset.referenceDate}T00:00:00.000Z`);
-    const expIso = Number.isNaN(refMs)
-      ? "2026-12-12"
-      : new Date(refMs + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const baseMs = Number.isNaN(refMs) ? Date.now() : refMs;
+    const expIso = new Date(baseMs + 14 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
     setWaiverExpiresAt(expIso);
     setWaiverRollback(
       `Execute verified manual ${station.stationLabel.toLowerCase()} fallback runbook if staging drift occurs.`,
@@ -914,7 +915,7 @@ export function Gate1FlightCheck({
               <HelpTip copyKey="manual.cliHook" />
             </div>
             <code className="mono" style={{ fontSize: "0.84rem", color: "var(--text-primary)", fontWeight: 700 }}>
-              nominalx check --config {flightCheck.accountId}.nominalx.yaml
+              nominalx check {flightCheck.accountId}.nominalx.yaml
             </code>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -923,7 +924,7 @@ export function Gate1FlightCheck({
               className="btn"
               onClick={() => {
                 void navigator.clipboard
-                  ?.writeText(`nominalx check --config ${flightCheck.accountId}.nominalx.yaml`)
+                  ?.writeText(`nominalx check ${flightCheck.accountId}.nominalx.yaml`)
                   .catch(() => {});
                 setCliCopied(true);
                 window.setTimeout(() => setCliCopied(false), 2000);

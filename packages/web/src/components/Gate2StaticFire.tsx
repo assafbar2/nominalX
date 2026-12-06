@@ -271,7 +271,9 @@ export function Gate2StaticFire({
               <HelpTip copyKey="gate2.corruptionRate" />
             </span>
             <span className={`status-pill ${staticFire.passed ? "status-nominal" : "status-nogo"}`}>
-              {staticFire.totals.packetsCorrupted} / {staticFire.totals.packetsSent} PACKETS
+              {isManualCustomer && staticFire.totals.packetsSent === 0
+                ? `MANUAL · ${staticFire.totals.passedVectors} / ${staticFire.totals.totalVectors} PASS`
+                : `${staticFire.totals.packetsCorrupted} / ${staticFire.totals.packetsSent} PACKETS`}
             </span>
           </div>
 
@@ -321,7 +323,9 @@ export function Gate2StaticFire({
                 {staticFire.corruptionPct.toFixed(1)}%
               </div>
               <div className="mono" style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: 6 }}>
-                DROPPED: {staticFire.totals.packetsDropped} · TARGET: 0.0%
+                {isManualCustomer && staticFire.totals.packetsSent === 0
+                  ? "MANUAL CHECKS · RUN CLI FOR LIVE PACKET TELEMETRY"
+                  : `DROPPED: ${staticFire.totals.packetsDropped} · TARGET: 0.0%`}
               </div>
             </div>
           </div>
@@ -345,28 +349,45 @@ export function Gate2StaticFire({
               gridTemplateColumns: `repeat(${Math.min(10, Math.max(1, staticFire.vectors.length))}, 1fr)`,
             }}
           >
-            {staticFire.vectors.map((v) => (
-              <div
-                key={v.vectorId}
-                className={`fault-led-cell ${v.passed ? "pass" : "fail"}`}
-                title={`${v.subStage} ${v.vectorName}: ${v.corruptionPct.toFixed(1)}%`}
-              >
-                <span className={`fault-led-lamp ${v.passed ? "pass" : "fail"}`} />
-                <span className="mono" style={{ fontSize: "0.7rem", fontWeight: 800 }}>
-                  {v.index}/{staticFire.totals.totalVectors}
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: "0.64rem",
-                    color: v.passed ? "var(--nominal-text)" : "var(--nogo-text)",
-                    fontWeight: 700,
-                  }}
+            {staticFire.vectors.map((v) => {
+              const manualStatus =
+                isManualCustomer && v.packetsSent === 0
+                  ? (manualState?.gate2[v.vectorId]?.status ?? "PENDING")
+                  : null;
+              const cellLabel = v.passed
+                ? "OK"
+                : manualStatus === "PENDING"
+                  ? "PEND"
+                  : manualStatus === "FAIL"
+                    ? "FAIL"
+                    : `${v.corruptionPct}%`;
+              const cellTitle =
+                manualStatus !== null
+                  ? `${v.subStage} ${v.vectorName}: manual status ${manualStatus}`
+                  : `${v.subStage} ${v.vectorName}: ${v.corruptionPct.toFixed(1)}%`;
+              return (
+                <div
+                  key={v.vectorId}
+                  className={`fault-led-cell ${v.passed ? "pass" : "fail"}`}
+                  title={cellTitle}
                 >
-                  {v.passed ? "OK" : `${v.corruptionPct}%`}
-                </span>
-              </div>
-            ))}
+                  <span className={`fault-led-lamp ${v.passed ? "pass" : "fail"}`} />
+                  <span className="mono" style={{ fontSize: "0.7rem", fontWeight: 800 }}>
+                    {v.index}/{staticFire.totals.totalVectors}
+                  </span>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: "0.64rem",
+                      color: v.passed ? "var(--nominal-text)" : "var(--nogo-text)",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {cellLabel}
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
           <div className="mono" style={{ fontSize: "0.74rem", color: "var(--text-muted)" }}>

@@ -206,7 +206,7 @@ export const HELP_COPY = {
   "deliverables.metaCard": {
     tag: "AUDIENCE & TIMING",
     title: "Who Reads It, When to Send It & Live Status",
-    body: "Shows the intended readers, recommended send cadence, and a dynamically computed readiness badge (Blocked by Hard Stop · Draft, Waivers Open · Draft, or Ready to Send) plus 1-click Copy and Download .md actions.",
+    body: "Shows who reads this deliverable, when to send it, and a live readiness badge (Blocked by Hard Stop · Draft, Waivers Open · Draft, Checks Pending · Draft, or Ready to Send) plus 1-click Copy and Download .md actions.",
   },
   "deliverables.tab.exec": {
     tag: "LEADERSHIP",

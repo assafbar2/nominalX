@@ -1158,6 +1158,22 @@ export function compileBlueprintToConfig(
         ? 2000
         : 3500;
 
+  const operationalBuiltInCodes = new Set([
+    "WEBHOOKS",
+    "QUOTA_RATE",
+    "ALERTING",
+    "ROLLBACK",
+  ]);
+  const enabledBuiltInStations = new Set(
+    blueprint.gate1Items
+      .filter((item) => item.isBuiltIn && item.enabled)
+      .map((item) => String(item.id)),
+  );
+  const disabledStations = GATE1_SUB_STAGES.map((m) => String(m.stationCode)).filter(
+    (code) =>
+      operationalBuiltInCodes.has(code) && !enabledBuiltInStations.has(code),
+  );
+
   const customStations: CustomStationConfig[] = blueprint.gate1Items
     .filter((item) => !item.isBuiltIn && item.enabled)
     .map((item) => ({
@@ -1293,6 +1309,7 @@ export function compileBlueprintToConfig(
       },
     },
     waivers: [],
+    disabled_stations: disabledStations.length > 0 ? disabledStations : undefined,
     custom_stations: customStations.length > 0 ? customStations : undefined,
     chaos_overrides:
       disabledVectors.length > 0
@@ -1367,6 +1384,9 @@ export function blueprintFromNominalXConfig(
     targetP1ResponseMinutes,
   };
 
+  const disabledStations = new Set(
+    (config.disabled_stations ?? []).map((code) => code.trim().toUpperCase()),
+  );
   const gate1Items: BlueprintGate1Item[] = [
     ...GATE1_SUB_STAGES.map((meta): BlueprintGate1Item => {
       const endpointMap: Record<string, string> = {
@@ -1383,7 +1403,9 @@ export function blueprintFromNominalXConfig(
         isBuiltIn: true,
         isHardStop: meta.policyClass === "HARD_STOP",
         hardStopLockedByPolicy: meta.policyClass === "HARD_STOP",
-        enabled: true,
+        enabled:
+          meta.policyClass === "HARD_STOP" ||
+          !disabledStations.has(String(meta.stationCode)),
         owner:
           meta.stationCode === "ALERTING"
             ? cseOwner
@@ -1396,7 +1418,11 @@ export function blueprintFromNominalXConfig(
           meta.stationCode === "ROLLBACK"
             ? "POST"
             : "GET",
-        whyAdded: "Imported from nominalx.yaml core station contract.",
+        whyAdded:
+          meta.policyClass !== "HARD_STOP" &&
+          disabledStations.has(String(meta.stationCode))
+            ? "Disabled in imported nominalx.yaml."
+            : "Imported from nominalx.yaml core station contract.",
       };
     }),
     ...(config.custom_stations ?? []).map(

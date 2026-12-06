@@ -80,7 +80,7 @@ describe("web workspaceState — routing, manual checking, and portable export/i
     let rec = createCustomerRecordFromBlueprint(bp, [], "2026-11-22T12:00:00.000Z");
 
     // Initially blocked by unverified Hard Stops
-    const initialModel = buildCustomerCockpitModel(rec);
+    const initialModel = buildCustomerCockpitModel(rec, "2026-11-22");
     expect(computeReadinessScore(initialModel.mission)).toBeLessThanOrEqual(65);
     expect(computeDeliverableLiveStatus(initialModel.mission).label).toBe(
       "Blocked by Hard Stop · Draft",
@@ -132,10 +132,20 @@ describe("web workspaceState — routing, manual checking, and portable export/i
     expect(rollbackWaiver.ok).toBe(true);
     if (rollbackWaiver.ok) rec = rollbackWaiver.record;
 
-    // Now Hard Stops are clear and waiver is open -> Waivers Open · Draft
-    const midModel = buildCustomerCockpitModel(rec);
+    // Now Hard Stops are clear and waiver is open -> Waivers Open · Draft (pinned to 2026-11-22)
+    const midModel = buildCustomerCockpitModel(rec, "2026-11-22");
+    expect(midModel.mission.flightCheck.verdict).toBe("CONDITIONAL_GO");
+    expect(midModel.mission.flightCheck.waiverAudit.activeWaivers).toHaveLength(1);
     expect(computeDeliverableLiveStatus(midModel.mission).label).toBe(
       "Waivers Open · Draft",
+    );
+
+    // Evaluating the exact same record after 2026-12-05 expires the waiver cleanly
+    const expiredModel = buildCustomerCockpitModel(rec, "2026-12-06");
+    expect(expiredModel.mission.flightCheck.verdict).toBe("NO_GO");
+    expect(expiredModel.mission.flightCheck.waiverAudit.activeWaivers).toHaveLength(0);
+    expect(computeDeliverableLiveStatus(expiredModel.mission).label).toBe(
+      "Checks Pending · Draft",
     );
 
     // Clear ROLLBACK to PASS, pass all Gate 2 fault tests & Gate 3 drills -> Ready to Send
@@ -148,7 +158,7 @@ describe("web workspaceState — routing, manual checking, and portable export/i
       rec = setManualGate3Status(rec, a.id, "PASS", 28.4);
     }
 
-    const finalModel = buildCustomerCockpitModel(rec);
+    const finalModel = buildCustomerCockpitModel(rec, "2026-11-22");
     expect(computeReadinessScore(finalModel.mission)).toBe(95);
     expect(computeDeliverableLiveStatus(finalModel.mission).label).toBe(
       "Ready to Send",

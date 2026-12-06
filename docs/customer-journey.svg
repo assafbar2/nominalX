@@ -23,7 +23,7 @@
 
   <!-- Subtle Header Strip -->
   <text x="36" y="40" fill="#38BDF8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="800" letter-spacing="1.8">NOMINALX · CUSTOMER ENGINEERING JOURNEY (DEAL CLOSE → GATES 1–3 → SUPPORT &amp; RENEWAL)</text>
-  <text x="36" y="62" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Sales says the account is green. Nothing is nominal until telemetry proves it.</text>
+  <text x="36" y="62" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Sales says the customer is ready to launch. Staging usually tells a different story.</text>
 
   <!-- Legend Chips Top Right -->
   <rect x="850" y="24" width="128" height="28" rx="14" fill="#22C55E" fill-opacity="0.14" stroke="#22C55E" stroke-opacity="0.6" />

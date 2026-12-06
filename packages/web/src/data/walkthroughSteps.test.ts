@@ -69,9 +69,11 @@ describe("WALKTHROUGH_STEPS catalog", () => {
 
     expect(WALKTHROUGH_WELCOME_META.headline).toContain("Unverified Gap");
     expect(WALKTHROUGH_WELCOME_META.headline).toContain("Live Customer Readiness");
-    expect(WALKTHROUGH_WELCOME_META.quote).toContain("Sales says the account is green");
     expect(WALKTHROUGH_WELCOME_META.quote).toContain(
-      "Nothing is nominal until telemetry proves it",
+      "Sales says the customer is ready to launch",
+    );
+    expect(WALKTHROUGH_WELCOME_META.quote).toContain(
+      "Staging usually tells a different story",
     );
     expect(WALKTHROUGH_WELCOME_META.positioningTitle).toContain("Jira");
     expect(WALKTHROUGH_WELCOME_META.positioningTitle).toContain("Linear");

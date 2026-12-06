@@ -496,39 +496,63 @@ export function evaluateFlightCheck(
     }
   }
 
-  const totalStations = 6 + customStations.length;
-  const builtInStations: StationResult[] = [
+  const disabledBuiltIns = new Set(
+    (config.disabled_stations ?? [])
+      .map((code) => code.trim().toUpperCase())
+      .filter((code) => OPERATIONAL_WAIVER_STATIONS.includes(code)),
+  );
+
+  const rawBuiltInStations: StationResult[] = [
     evaluateAuthStation(config, observed, violationByStation.get("AUTH_SSO")),
     evaluateResidencyStation(
       config,
       observed,
       violationByStation.get("RESIDENCY"),
     ),
-    evaluateWebhooksStation(
-      config,
-      observed,
-      activeWaiverByStation.get("WEBHOOKS"),
-      violationByStation.get("WEBHOOKS"),
-    ),
-    evaluateQuotaStation(
-      config,
-      observed,
-      activeWaiverByStation.get("QUOTA_RATE"),
-      violationByStation.get("QUOTA_RATE"),
-    ),
-    evaluateAlertingStation(
-      config,
-      observed,
-      activeWaiverByStation.get("ALERTING"),
-      violationByStation.get("ALERTING"),
-    ),
-    evaluateRollbackStation(
-      config,
-      observed,
-      activeWaiverByStation.get("ROLLBACK"),
-      violationByStation.get("ROLLBACK"),
-    ),
-  ].map((s, idx) => ({
+    ...(!disabledBuiltIns.has("WEBHOOKS")
+      ? [
+          evaluateWebhooksStation(
+            config,
+            observed,
+            activeWaiverByStation.get("WEBHOOKS"),
+            violationByStation.get("WEBHOOKS"),
+          ),
+        ]
+      : []),
+    ...(!disabledBuiltIns.has("QUOTA_RATE")
+      ? [
+          evaluateQuotaStation(
+            config,
+            observed,
+            activeWaiverByStation.get("QUOTA_RATE"),
+            violationByStation.get("QUOTA_RATE"),
+          ),
+        ]
+      : []),
+    ...(!disabledBuiltIns.has("ALERTING")
+      ? [
+          evaluateAlertingStation(
+            config,
+            observed,
+            activeWaiverByStation.get("ALERTING"),
+            violationByStation.get("ALERTING"),
+          ),
+        ]
+      : []),
+    ...(!disabledBuiltIns.has("ROLLBACK")
+      ? [
+          evaluateRollbackStation(
+            config,
+            observed,
+            activeWaiverByStation.get("ROLLBACK"),
+            violationByStation.get("ROLLBACK"),
+          ),
+        ]
+      : []),
+  ];
+
+  const totalStations = rawBuiltInStations.length + customStations.length;
+  const builtInStations: StationResult[] = rawBuiltInStations.map((s, idx) => ({
     ...s,
     index: idx + 1,
     subStage: `${idx + 1} of ${totalStations}`,
@@ -536,7 +560,7 @@ export function evaluateFlightCheck(
 
   const evaluatedCustomStations: StationResult[] = customStations.map(
     (custom, idx) => {
-      const stationIndex = 6 + idx + 1;
+      const stationIndex = builtInStations.length + idx + 1;
       const customObs =
         observed.customStations?.[custom.code] ??
         buildSimulatedCustomStationTelemetry(custom, false);
@@ -584,6 +608,113 @@ export function evaluateFlightCheck(
     evaluatedAt,
     referenceDate,
     accountableOwner: config.account.fde_owner,
+    stations,
+    waiverAudit,
+    counts: {
+      nominal,
+      noGo,
+      heldWaived,
+      total: stations.length,
+      hardStopFailures,
+    },
+    verdict,
+    passed: verdict !== "NO_GO",
+    exitCode: verdict === "NO_GO" ? 1 : 0,
+  };
+}
+
+/**
+ * Re-evaluates waiver aging and station Go/No-Go verdicts on a saved
+ * FlightCheckResult against an explicit referenceDate without overwriting or
+ * fabricating any recorded station telemetry, deltas, or custom stations.
+ */
+export function reEvaluateFlightCheckWaivers(
+  flightCheck: FlightCheckResult,
+  config: NominalXConfig,
+  referenceDate: string,
+  extraWaivers: readonly WaiverInput[] = [],
+): FlightCheckResult {
+  const customStations = config.custom_stations ?? [];
+  const combinedWaivers: WaiverInput[] = [
+    ...(config.waivers ?? []),
+    ...extraWaivers,
+  ];
+  const waiverAudit = evaluateWaivers(
+    combinedWaivers,
+    referenceDate,
+    customStations,
+  );
+
+  const activeWaiverByStation = new Map<StationCode, EvaluatedWaiver>();
+  for (const w of waiverAudit.activeWaivers) {
+    if (w.stationCode) activeWaiverByStation.set(w.stationCode, w);
+  }
+
+  const violationByStation = new Map<StationCode, EvaluatedWaiver>();
+  for (const w of waiverAudit.rejectedWaivers) {
+    if (w.stationCode && !violationByStation.has(w.stationCode)) {
+      violationByStation.set(w.stationCode, w);
+    }
+  }
+
+  const stations: StationResult[] = flightCheck.stations.map((station) => {
+    const isHardStop =
+      station.isHardStop ||
+      isHardStopStation(station.stationCode, customStations);
+    const activeWaiver = isHardStop
+      ? undefined
+      : activeWaiverByStation.get(station.stationCode);
+    const violation = violationByStation.get(station.stationCode);
+
+    if (station.telemetryPassed) {
+      return {
+        ...station,
+        isHardStop,
+        status: "NOMINAL",
+        activeWaiver: undefined,
+        waiverViolation: isHardStop ? violation : undefined,
+      };
+    }
+
+    if (activeWaiver) {
+      return {
+        ...station,
+        isHardStop,
+        status: "HOLD_WAIVED",
+        activeWaiver,
+        waiverViolation: undefined,
+      };
+    }
+
+    return {
+      ...station,
+      isHardStop,
+      status: "NO_GO",
+      activeWaiver: undefined,
+      waiverViolation: violation,
+    };
+  });
+
+  const nominal = stations.filter((s) => s.status === "NOMINAL").length;
+  const noGo = stations.filter((s) => s.status === "NO_GO").length;
+  const heldWaived = stations.filter((s) => s.status === "HOLD_WAIVED").length;
+  const hardStopFailures = stations.filter(
+    (s) => s.isHardStop && s.status !== "NOMINAL",
+  ).length;
+  const hasHardStopWaiverViolation = waiverAudit.hardStopViolations.length > 0;
+
+  let verdict: MasterVerdict;
+  if (noGo > 0 || hardStopFailures > 0 || hasHardStopWaiverViolation) {
+    verdict = "NO_GO";
+  } else if (heldWaived > 0) {
+    verdict = "CONDITIONAL_GO";
+  } else {
+    verdict = "NOMINAL";
+  }
+
+  return {
+    ...flightCheck,
+    referenceDate,
     stations,
     waiverAudit,
     counts: {

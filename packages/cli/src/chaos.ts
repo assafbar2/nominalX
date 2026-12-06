@@ -5,7 +5,7 @@ import {
   type StaticFireResult,
   type StaticFireVectorObservation,
 } from "@nominalx/core";
-import { resolveWebhookSecrets } from "./config.js";
+import { resolveEnvironmentHeaders, resolveWebhookSecrets } from "./config.js";
 import { signWebhookPayload } from "./probes.js";
 
 interface ProbeHttpResult {
@@ -98,6 +98,7 @@ export async function runLiveStaticFire(
   const { targetUrl, config } = options;
   const timeoutMs = options.timeoutMs ?? 5000;
   const secrets = resolveWebhookSecrets(config);
+  const envHeaders = resolveEnvironmentHeaders(config);
   const runSalt = Date.now().toString(36);
   const nowSec = Math.floor(Date.now() / 1000);
   const parsedTarget = new URL(targetUrl);
@@ -122,12 +123,15 @@ export async function runLiveStaticFire(
     const statuses: number[] = [];
     const latencies: number[] = [];
     let maxMutations = 0;
+    let sawMutationTelemetry = false;
+    let sawDedupeConflictOnReplays = true;
 
     for (let i = 0; i < 10; i += 1) {
       const res = await postChaosEvent(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "duplicate_webhook",
           "x-nominalx-signature": sig.signatureHeader,
           "x-nominalx-timestamp": sig.timestampHeader,
@@ -137,18 +141,29 @@ export async function runLiveStaticFire(
       );
       statuses.push(res.status);
       latencies.push(res.latencyMs);
-      const mut = Number(
-        res.body.mutations ?? res.headers["x-nominalx-mutations"] ?? 1,
-      );
-      if (mut > maxMutations) maxMutations = mut;
+      const rawMut = res.body.mutations ?? res.headers["x-nominalx-mutations"];
+      if (rawMut !== undefined && rawMut !== null && !Number.isNaN(Number(rawMut))) {
+        sawMutationTelemetry = true;
+        const mut = Number(rawMut);
+        if (mut > maxMutations) maxMutations = mut;
+      }
+      if (i > 0 && res.status !== 409) {
+        sawDedupeConflictOnReplays = false;
+      }
     }
 
-    const extraMutations = Math.max(0, maxMutations - 1);
+    const firstAccepted = statuses[0] === 200 || statuses[0] === 204;
+    const dedupeVerifiedByConflict = firstAccepted && sawDedupeConflictOnReplays;
+    const unverifiedTarget = !sawMutationTelemetry && !dedupeVerifiedByConflict;
+
+    const extraMutations = sawMutationTelemetry ? Math.max(0, maxMutations - 1) : 0;
     const badStatusCount = statuses.filter(
       (s) => s !== 200 && s !== 204 && s !== 409,
     ).length;
-    const corrupted = Math.min(10, extraMutations + badStatusCount);
-    const passed = corrupted === 0;
+    const corrupted = unverifiedTarget
+      ? 10
+      : Math.min(10, extraMutations + badStatusCount);
+    const passed = !unverifiedTarget && corrupted === 0;
 
     observations.push({
       vectorId: "duplicate_webhook",
@@ -158,8 +173,12 @@ export async function runLiveStaticFire(
       passed,
       p95LatencyMs: p95(latencies),
       observedBehavior: passed
-        ? `10 identical replays -> 1 state mutation (9 deduplicated)`
-        : `10 identical replays caused ${maxMutations} state mutations (${extraMutations} double-writes)`,
+        ? dedupeVerifiedByConflict
+          ? "10 identical replays -> 1 accepted + 9 deduplicated via HTTP 409"
+          : "10 identical replays -> 1 state mutation (9 deduplicated)"
+        : unverifiedTarget
+          ? "Unverified idempotency (fail-closed): target returned 2xx without body.mutations / x-nominalx-mutations or HTTP 409 on duplicate replays"
+          : `10 identical replays caused ${maxMutations} state mutations (${extraMutations} double-writes)`,
       expectedBehavior: "1 state mutation across 10 replays (zero double-writes)",
       httpStatusSamples: statuses.slice(0, 4),
       wireEvidence: {
@@ -168,11 +187,18 @@ export async function runLiveStaticFire(
         httpStatus: statuses[statuses.length - 1] ?? 200,
         latencyMs: p95(latencies),
         headers: { "x-nominalx-vector": "duplicate_webhook" },
-        payload: { event_id: eventId, replays: 10, mutations: maxMutations },
+        payload: {
+          event_id: eventId,
+          replays: 10,
+          mutations: sawMutationTelemetry ? maxMutations : "unreported",
+          verified_by_409: dedupeVerifiedByConflict,
+        },
         highlightLines: [
           passed
             ? "Idempotency verified: 1 mutation across 10 replays"
-            : `Double-write corruption: ${maxMutations} mutations on identical event_id`,
+            : unverifiedTarget
+              ? "FAIL-CLOSED: Target omitted mutation telemetry (body.mutations / x-nominalx-mutations) and did not reject duplicates with 409"
+              : `Double-write corruption: ${maxMutations} mutations on identical event_id`,
         ],
       },
     });
@@ -206,6 +232,7 @@ export async function runLiveStaticFire(
         targetUrl,
         cancelBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "out_of_order",
           "x-nominalx-signature": sig2.signatureHeader,
           "x-nominalx-timestamp": sig2.timestampHeader,
@@ -221,6 +248,7 @@ export async function runLiveStaticFire(
         targetUrl,
         createBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "out_of_order",
           "x-nominalx-signature": sig1.signatureHeader,
           "x-nominalx-timestamp": sig1.timestampHeader,
@@ -231,8 +259,12 @@ export async function runLiveStaticFire(
       statuses.push(r2.status);
       latencies.push(r2.latencyMs);
 
-      const resultingState = String(r2.body.entity_state ?? "canceled");
-      if (resultingState !== "canceled" || r2.status >= 500) {
+      const reportedState =
+        typeof r2.body.entity_state === "string"
+          ? r2.body.entity_state
+          : r2.headers["x-nominalx-entity-state"];
+      const rejectedStale = r2.status === 409;
+      if (r2.status >= 500 || (!rejectedStale && reportedState !== "canceled")) {
         resurrectedCount += 1;
       }
     }
@@ -248,7 +280,7 @@ export async function runLiveStaticFire(
       p95LatencyMs: p95(latencies),
       observedBehavior: passed
         ? "Terminal canceled state preserved on all 5/5 late v1 events"
-        : `${resurrectedCount}/5 canceled subscriptions resurrected to 'created' by late v1 event`,
+        : `${resurrectedCount}/5 late v1 events resurrected canceled state or omitted entity_state / 409 stale-version verification (fail-closed)`,
       expectedBehavior: "Terminal canceled state holds on late v1 events (0% corruption)",
       httpStatusSamples: statuses.slice(0, 4),
       wireEvidence: {
@@ -257,11 +289,11 @@ export async function runLiveStaticFire(
         httpStatus: statuses[statuses.length - 1] ?? 200,
         latencyMs: p95(latencies),
         headers: { "x-nominalx-vector": "out_of_order" },
-        payload: { pairs_tested: 5, resurrected: resurrectedCount },
+        payload: { pairs_tested: 5, resurrected_or_unverified: resurrectedCount },
         highlightLines: [
           passed
             ? "Monotonic sequence guard preserved terminal canceled state"
-            : `${resurrectedCount}/5 records resurrected by stale v1 created event`,
+            : `${resurrectedCount}/5 stale v1 probes resurrected state or lacked entity_state / 409 confirmation`,
         ],
       },
     });
@@ -286,6 +318,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "rate_limit_429",
           "x-nominalx-burst-index": String(i),
           "x-nominalx-signature": sig.signatureHeader,
@@ -356,6 +389,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "upstream_timeout_30s",
           "x-nominalx-simulated-stall-ms": "30000",
           "x-nominalx-signature": sig.signatureHeader,
@@ -371,9 +405,10 @@ export async function runLiveStaticFire(
       const dlqRouted =
         res.headers["x-nominalx-dlq-routed"] === "true" ||
         Boolean(res.body.dlq_routed);
+      const deadlineAborted = Boolean(res.body.aborted_at_deadline);
       const cleanAbort =
         !workerExhaustion &&
-        ((res.status >= 200 && res.status < 300) || dlqRouted);
+        (res.status === 202 || dlqRouted || deadlineAborted);
       if (!cleanAbort) exhaustedCount += 1;
     }
 
@@ -425,6 +460,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "dual_hmac_rotation",
           "x-nominalx-signature": sig.signatureHeader,
           "x-nominalx-timestamp": sig.timestampHeader,
@@ -450,6 +486,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "dual_hmac_rotation",
           "x-nominalx-signature": sig.signatureHeader,
           "x-nominalx-timestamp": sig.timestampHeader,
@@ -474,6 +511,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "dual_hmac_rotation",
           "x-nominalx-signature":
             "v2=0000000000000000000000000000000000000000000000000000000000000000",
@@ -540,6 +578,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "additive_json_fields",
           "x-nominalx-signature": sig.signatureHeader,
           "x-nominalx-timestamp": sig.timestampHeader,
@@ -604,6 +643,7 @@ export async function runLiveStaticFire(
         targetUrl,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": "clock_skew_5m",
           "x-nominalx-signature": sig.signatureHeader,
           "x-nominalx-timestamp": sig.timestampHeader,
@@ -679,6 +719,7 @@ export async function runLiveStaticFire(
         customVec.method,
         rawBody,
         {
+          ...envHeaders,
           "x-nominalx-vector": customVec.id,
           "x-nominalx-custom-vector": "true",
           "x-nominalx-signature": sig.signatureHeader,
@@ -713,6 +754,7 @@ export async function runLiveStaticFire(
         httpStatus: statuses[0] ?? 500,
         latencyMs: p95(latencies),
         headers: {
+          ...envHeaders,
           "x-nominalx-vector": customVec.id,
           "x-nominalx-custom-vector": "true",
         },

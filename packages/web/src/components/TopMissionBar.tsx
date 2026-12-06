@@ -130,7 +130,7 @@ export function TopMissionBar({
             <div style={{ textAlign: "left" }}>
               <div className="brand-title">NOMINALX</div>
               <div className="brand-tagline">
-                Nothing is nominal until telemetry proves it.
+                Sales says it's ready. Test staging first.
               </div>
             </div>
           </button>

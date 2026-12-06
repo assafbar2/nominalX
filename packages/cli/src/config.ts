@@ -69,3 +69,26 @@ export function resolveWebhookSecrets(config: NominalXConfig): {
     ),
   };
 }
+
+export function resolveEnvironmentHeaders(
+  config: NominalXConfig,
+): Record<string, string> {
+  const configured = config.environment.headers;
+  if (!configured) return {};
+  const resolved: Record<string, string> = {};
+  for (const [headerName, rawValue] of Object.entries(configured)) {
+    if (rawValue.startsWith("env:")) {
+      const envName = rawValue.slice(4).trim();
+      const val = process.env[envName];
+      if (!val || val.length === 0) {
+        throw new Error(
+          `Missing required header environment variable "${envName}" for header "${headerName}" (${config.environment.base_url}). Export ${envName} before running nominalx.`,
+        );
+      }
+      resolved[headerName] = val;
+    } else {
+      resolved[headerName] = rawValue;
+    }
+  }
+  return resolved;
+}

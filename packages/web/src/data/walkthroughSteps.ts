@@ -56,7 +56,7 @@ export const WALKTHROUGH_WELCOME_META = {
   badge: "LIVE CUSTOMER READINESS · INTERACTIVE WALKTHROUGH",
   headline: 'Close "The Unverified Gap" with Live Customer Readiness',
   quote:
-    "Sales says the account is green. Nothing is nominal until telemetry proves it.",
+    "Sales says the customer is ready to launch. Staging usually tells a different story.",
   goalTitle: "The Goal",
   goalBody:
     'Close "The Unverified Gap" bridging Deal Close and live Support — proving customer staging is ready across Gate 1, Gate 2, and Gate 3 before broken integrations turn into a Day-1 outage.',

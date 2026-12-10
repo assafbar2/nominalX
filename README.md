@@ -262,6 +262,8 @@ pnpm --filter @nominalx/web build    # Static bundle in packages/web/dist/
 pnpm --filter @nominalx/web preview  # Preview production static bundle
 ```
 
+Browser errors, traces, logs, and session replays stay off until `VITE_SENTRY_DSN` is set. Copy `packages/web/.env.example` to `packages/web/.env.local` for a local run. Leave the value empty to keep Sentry off. The local file is gitignored.
+
 ---
 
 ## Declarative YAML Extensibility (Zero Code Required)
